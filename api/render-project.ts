@@ -23,6 +23,50 @@ const escapeHtml = (value: unknown) =>
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#039;");
 
+type ProjectPhoto = { url: string; caption: string };
+
+function safePhotoUrl(value: unknown, baseUrl: string): string | null {
+  if (typeof value !== "string") return null;
+  const raw = value.trim();
+  if (!raw || /[\u0000-\u001f\u007f\\]/.test(raw) || raw.startsWith("//")) return null;
+  try {
+    const url = new URL(raw, `${baseUrl}/`);
+    if (url.protocol !== "https:" || url.username || url.password) return null;
+    if (!/^https:\/\//i.test(raw) && url.origin !== new URL(baseUrl).origin) return null;
+    url.hash = "";
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
+function collectProjectPhotos(project: any, baseUrl: string, isSample: boolean): ProjectPhoto[] {
+  const photos: ProjectPhoto[] = [];
+  const seen = new Set<string>();
+  const add = (value: unknown, phase: string) => {
+    const url = safePhotoUrl(value, baseUrl);
+    if (!url || seen.has(url)) return;
+    seen.add(url);
+    photos.push({ url, caption: `${project.title || "프로젝트"} · ${phase}` });
+  };
+  const afterImages = Array.isArray(project.afterImages) ? project.afterImages : [];
+  afterImages.forEach((value: unknown, index: number) =>
+    add(value, isSample ? `디자인 제안 이미지 ${index + 1}` : `완공 사진 ${index + 1}`));
+  add(project.beforeImage, isSample ? "디자인 제안 참고 이미지" : "시공 전");
+  add(project.inProgressImage, isSample ? "디자인 제안 과정 이미지" : "시공 과정");
+  if (photos.length === 0) {
+    add(project.imageUrl, isSample ? "디자인 제안 대표 이미지" : "시공사례 대표 이미지");
+  }
+  return photos;
+}
+
+function renderProjectPhoto(photo: ProjectPhoto, isHero = false) {
+  return `<figure style="margin:0; min-width:0; border-radius:12px; overflow:hidden; border:1px solid #e7e5e4;">
+    <img src="${escapeHtml(photo.url)}" alt="${escapeHtml(photo.caption)}" ${isHero ? 'fetchpriority="high"' : 'loading="lazy" decoding="async"'} style="width:100%; height:auto; display:block;" />
+    <figcaption style="padding:8px 12px; font-size:.8rem; color:#57534e;">${escapeHtml(photo.caption)}</figcaption>
+  </figure>`;
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   const { slug } = req.query;
   const slugStr = Array.isArray(slug) ? slug[0] : slug || "";
@@ -134,9 +178,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   const relatedInformationHtml = renderContentRelations(projectData, "project", await loadRelationshipArticles());
 
-  const primaryImage =
-    (projectData.afterImages && projectData.afterImages[0]) || projectData.beforeImage || projectData.imageUrl ||
-    `${baseUrl}/images/hanshin_hero_bg_1784852933011.jpg`;
+  const [hero, ...gallery] = collectProjectPhotos(projectData, baseUrl, isSample);
+  const primaryImage = hero?.url || `${baseUrl}/images/hanshin_hero_bg_1784852933011.jpg`;
   const pageTitle = `${projectData.title} | 지니 인테리어`;
   const rawDescription = projectData.description ||
     `${SITE_CONFIG.brand.nameKo} 부산 ${projectData.location} ${projectData.category} 맞춤 리모델링 시공사례.`;
@@ -193,7 +236,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 <main style="max-width:900px; margin:40px auto; padding:0 16px;"><nav style="font-size:0.75rem; color:#78716c; margin-bottom:16px;"><a href="/" style="color:inherit; text-decoration:underline;">홈</a> &gt; <a href="/projects" style="color:inherit; text-decoration:underline;">시공사례 (PROJECT)</a> &gt; <span style="font-weight:bold; color:#1c1917;">${escapeHtml(projectData.title)}</span></nav>
 <article style="background-color:#ffffff; padding:32px; border-radius:24px; border:1px solid #e7e5e4; box-shadow:0 1px 3px rgba(0,0,0,0.05);">
 <header style="border-bottom:1px solid #f5f5f4; padding-bottom:16px; margin-bottom:24px;"><span style="color:#d97706; font-weight:bold; font-size:0.75rem; background-color:#fef3c7; padding:4px 8px; border-radius:9999px;">${escapeHtml(badgeText)}</span><h1 style="font-size:1.75rem; font-weight:bold; margin-top:12px; margin-bottom:8px; line-height:1.3;">${escapeHtml(projectData.title)}</h1><p style="color:#57534e; font-size:0.875rem;">${escapeHtml(pageDesc)}</p></header>
-${primaryImage ? `<div style="margin-bottom:24px; border-radius:16px; overflow:hidden; border:1px solid #e7e5e4;"><img src="${escapeHtml(primaryImage)}" alt="${escapeHtml(projectData.title)}" style="width:100%; height:auto; display:block;" /></div>` : ""}
+${hero ? `<div style="margin-bottom:24px;">${renderProjectPhoto(hero, true)}</div>` : ""}
+${gallery.length ? `<section aria-labelledby="project-gallery-heading" style="margin-bottom:24px;">
+<h2 id="project-gallery-heading" style="font-size:1.125rem; margin-bottom:12px;">${isSample ? "디자인 제안 이미지" : "시공 사진"}</h2>
+<div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr)); gap:12px;">${gallery.map((photo) => renderProjectPhoto(photo)).join("")}</div>
+</section>` : ""}
 <div style="background-color:#f5f5f4; padding:20px; border-radius:16px; margin-bottom:24px;"><h2 style="font-size:1rem; font-weight:bold; margin-top:0; margin-bottom:12px; color:#1c1917;">${infoHeading}</h2><div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; font-size:0.875rem; color:#44403c;"><div><strong>공간 유형:</strong> ${escapeHtml(projectData.spaceTypeDetail || projectData.spaceType || projectData.category || "-")}</div><div><strong>${locationLabel}:</strong> ${escapeHtml(projectData.location || "-")}</div><div><strong>면적:</strong> ${escapeHtml(projectData.area || "-")}</div><div><strong>${durationLabel}:</strong> ${escapeHtml(projectData.duration || projectData.period || "-")}</div></div></div>
 ${scopeText ? `<section style="margin-bottom:24px;"><h2 style="font-size:1.125rem; font-weight:bold; margin-bottom:12px; color:#1c1917;">${scopeHeading}</h2><p style="font-size:0.875rem; line-height:1.6; color:#44403c;">${escapeHtml(scopeText)}</p></section>` : ""}
 ${keyFeaturesList.length > 0 ? `<section style="margin-bottom:24px;"><h2 style="font-size:1.125rem; font-weight:bold; margin-bottom:12px; color:#1c1917;">${featuresHeading}</h2><ul style="padding-left:20px; margin:0; font-size:0.875rem; color:#44403c; line-height:1.6;">${keyFeaturesList.map((f: string) => `<li>${escapeHtml(f)}</li>`).join("")}</ul></section>` : ""}
